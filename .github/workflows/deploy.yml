@@ -9,7 +9,6 @@ on:
       - 'README.md'
       - 'CONTRIBUTING.md'
       - 'LICENSE'
-      - 'LICENSE.txt'
 
   pull_request:
     branches:
@@ -19,13 +18,11 @@ on:
       - 'README.md'
       - 'CONTRIBUTING.md'
       - 'LICENSE'
-      - 'LICENSE.txt'
 
   workflow_dispatch:
 
-# One active run for this workflow; newer events cancel older runs.
 concurrency:
-  group: corpx-documentation
+  group: corpx-knowledge-base
   cancel-in-progress: true
 
 permissions:
@@ -36,12 +33,15 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 2
+
     env:
-      URL_CHECKER_TIMEOUT: ${{ vars.URL_CHECKER_TIMEOUT || '5' }}
+      URL_CHECKER_TIMEOUT: ${{ vars.URL_CHECKER_TIMEOUT }}
+
     permissions:
       contents: read
+
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -56,27 +56,39 @@ jobs:
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-20-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-node-18-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-18-
 
-      - name: Install dependencies
+      - name: Install Dependencies
         if: steps.npm-cache.outputs.cache-hit != 'true'
         run: npm install
 
-      - name: Run all linters
+      - name: Run Linters
         run: npm run lint:all
 
-      - name: Run URL checker
-        run: node script/url-checker.js -t "$URL_CHECKER_TIMEOUT" -d src/posts
+      - name: Run URL Checker
+        run: |
+          node script/url-checker.js \
+          -t "$URL_CHECKER_TIMEOUT" \
+          -d src/posts
 
-      - name: Run all remaining scripts
+      - name: Run Remaining Scripts
         shell: bash
         run: |
           set -euo pipefail
+
           while IFS= read -r -d '' file; do
             case "$file" in
-              script/url-checker.js) continue ;;
-              *.js) node "$file" ;;
-              *.sh) bash "$file" ;;
+              script/url-checker.js)
+                continue
+                ;;
+              *.js)
+                node "$file"
+                ;;
+              *.sh)
+                bash "$file"
+                ;;
             esac
           done < <(find script -type f \( -name '*.js' -o -name '*.sh' \) -print0)
 
@@ -85,10 +97,14 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 2
+
     permissions:
       contents: read
+      pages: write
+      id-token: write
+
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -99,59 +115,65 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 18
 
-      - name: Restore node_modules cache
+      - name: Restore node_modules Cache
         id: npm-cache
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: ${{ runner.os }}-node-20-${{ hashFiles('package-lock.json') }}
+          key: ${{ runner.os }}-node-18-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-node-18-
 
-      - name: Install dependencies
+      - name: Install Dependencies
         if: steps.npm-cache.outputs.cache-hit != 'true'
         run: npm install
 
-      - name: Build production site
+      - name: Build Production Site
         env:
           NODE_ENV: production
           PATH_PREFIX: /${{ github.event.repository.name }}/
         run: npm run prod
 
-      - name: Upload Pages artifact
+      - name: Upload GitHub Pages Artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
     name: Deploy
-    needs: [test, build]
+    needs:
+      - test
+      - build
+
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
     runs-on: ubuntu-latest
     timeout-minutes: 2
+
     permissions:
       contents: read
       pages: write
       id-token: write
       issues: write
+
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Download built site
+    steps:
+      - name: Download Built Site
         uses: actions/download-artifact@v4
         with:
           name: github-pages
           path: _site
 
-      - name: Deploy to GitHub Pages
+      - name: Deploy To GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
 
-      - name: Create deployment status issue
+      - name: Create Deployment Status Issue
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -165,14 +187,10 @@ jobs:
           fi
 
           DATE=$(date -u +'%Y-%m-%d')
-          URL="${PAGE_URL:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/}"
 
           gh issue create \
             --title "$DATE - Deployment: $STATUS" \
-            --body "URL: $URL
-
-          Commit: https://github.com/$GITHUB_REPOSITORY/commit/$GITHUB_SHA
-          Workflow: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            --body "URL: $PAGE_URL"
 
           if [ "$STATUS" = "failed" ]; then
             exit 1
