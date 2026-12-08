@@ -1,0 +1,174 @@
+name: Deploy Knowledge Base
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - ".gitignore"
+      - "README.md"
+      - "CONTRIBUTING.md"
+      - "LICENSE"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+concurrency:
+  group: knowledge-base-deployment
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+
+    env:
+      URL_CHECKER_TIMEOUT: ${{ vars.URL_CHECKER_TIMEOUT }}
+
+    permissions:
+      contents: read
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            node-modules-${{ runner.os }}-
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Linters
+        run: npm run lint:all
+
+      - name: Run URL Checker
+        run: |
+          node script/url-checker.js \
+          -t $URL_CHECKER_TIMEOUT \
+          -d src/posts
+
+      - name: Run Other Scripts
+        run: |
+          for file in script/*.js
+          do
+            if [[ "$file" != "script/url-checker.js" ]]; then
+              node "$file"
+            fi
+          done
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    needs:
+      - test
+
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+
+      - name: Cache node_modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            node-modules-${{ runner.os }}-
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Build Site
+        env:
+          PATH_PREFIX: /${{ github.event.repository.name }}/
+        run: npm run eleventy:prod
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+
+    needs:
+      - test
+      - build
+
+    permissions:
+      pages: write
+      id-token: write
+      issues: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+
+      - name: Download Artifact
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Authenticate GitHub CLI
+        run: echo "${{ github.token }}" | gh auth login --with-token
+
+      - name: Create Success Deployment Issue
+        if: success()
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          TODAY=$(date +%F)
+
+          gh issue create \
+            --title "$TODAY - Deployment: succeeded" \
+            --body "URL: $PAGE_URL"
+
+      - name: Create Failure Deployment Issue
+        if: failure()
+        env:
+          PAGE_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          TODAY=$(date +%F)
+
+          gh issue create \
+            --title "$TODAY - Deployment: failed" \
+            --body "URL: $PAGE_URL"
