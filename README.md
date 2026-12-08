@@ -4,7 +4,7 @@ Welcome to CorpX documentation! Our documentation serves as a vital resource for
 
 ## Why Documentation Matters
 
-Clear and comprehensive documentation is essential for several reasons:
+Clear and comprehensive documentation is essential for several reasons
 
 - **Accessibility**: It provides easy access to information for all stakeholders, including developers, designers, and end-users.
 - **Consistency**: It ensures consistency in communication, reducing confusion and errors.
