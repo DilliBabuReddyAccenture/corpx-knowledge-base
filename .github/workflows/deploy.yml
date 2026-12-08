@@ -1,4 +1,4 @@
-name: CorpX Documentation CI/CD
+name: CorpX Documentation CI/CD knowledge base
 
 on:
   push:
